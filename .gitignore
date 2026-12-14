@@ -1,7 +1,8 @@
 # Rust
 target/
 Cargo.lock
-
+pines_circulares/
+a3+/
 # Tauri
 stickers_app/target/
 stickers_app/src-tauri/target/
