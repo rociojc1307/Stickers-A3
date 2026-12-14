@@ -1,0 +1,17 @@
+[package]
+name = "stickers-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+moxcms = "0.8"
+png = "0.18"
+zune-jpeg = "0.5"
+rayon = "1.10"
+serde = { version = "1", features = ["derive"] }
+walkdir = "2"
+
+[[bin]]
+name = "stickers-cli"
+path = "src/bin/cli.rs"
