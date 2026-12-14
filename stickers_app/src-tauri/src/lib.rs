@@ -3,10 +3,12 @@
 //! Toda la lógica de imágenes vive en el crate `stickers-core`; aquí solo
 //! están los comandos que usa la interfaz y el estado de la sesión actual.
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use image::{ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_dialog::DialogExt;
@@ -41,6 +43,58 @@ struct Sesion {
 struct AppState {
     running: Arc<AtomicBool>,
     sesion: Arc<Mutex<Sesion>>,
+    recorte: Arc<Mutex<Option<SesionRecorte>>>,
+}
+
+/// Una propuesta de recorte ya guardada en un PNG temporal.
+#[derive(Clone)]
+struct OpcionRecorte {
+    id: String,
+    nombre: String,
+    descripcion: String,
+    ruta: PathBuf,
+    ancho: u32,
+    alto: u32,
+    preview: String,
+}
+
+/// Recorrido interactivo del recorte: una foto cada vez, con sus opciones.
+struct SesionRecorte {
+    origen: PathBuf,
+    salida: PathBuf,
+    archivos: Vec<PathBuf>,
+    indice: usize,
+    tmp_dir: PathBuf,
+    guardadas: usize,
+    omitidas: usize,
+    opciones: Vec<OpcionRecorte>,
+}
+
+/// Opción tal como la recibe la interfaz (PNG de vista previa en base64).
+#[derive(Serialize)]
+struct OpcionVista {
+    id: String,
+    nombre: String,
+    descripcion: String,
+    ancho: u32,
+    alto: u32,
+    preview: String,
+}
+
+/// Estado que devuelve cada paso del recorrido de recorte.
+#[derive(Serialize)]
+struct VistaRecorte {
+    total: usize,
+    indice: usize,
+    archivo: String,
+    ruta: String,
+    destino: String,
+    terminado: bool,
+    guardadas: usize,
+    omitidas: usize,
+    /// Vista previa de la foto original, para comparar con las propuestas.
+    original: String,
+    opciones: Vec<OpcionVista>,
 }
 
 #[derive(Serialize)]
@@ -339,26 +393,340 @@ fn contar_imagenes(origen: String) -> Result<usize, String> {
     pipeline::contar_imagenes(Path::new(&origen))
 }
 
-/// Recorta stickers en crudo detectando el fondo por contraste (kernel Sobel).
+/// Recorta stickers en crudo (modo por lotes, estrategia recomendada).
 #[tauri::command]
-fn recortar_carpeta(
+async fn recortar_carpeta(
     origen: String,
     salida: String,
     threshold_factor: Option<f32>,
     border_mm: Option<u32>,
     app: AppHandle,
+    state: State<'_, AppState>,
 ) -> Result<recortar::ReporteRecortar, String> {
+    let running = state.running.clone();
+    if running.swap(true, Ordering::SeqCst) {
+        return Err("Ya hay un proceso en curso.".into());
+    }
+
     let handle = app.clone();
-    let mut cb = move |p: pipeline::Progreso| {
-        let _ = handle.emit("progreso", p);
-    };
-    recortar::recortar_carpeta(
-        Path::new(&origen),
-        Path::new(&salida),
-        threshold_factor.unwrap_or(1.0),
+    let origen_p = PathBuf::from(origen);
+    let salida_p = PathBuf::from(salida);
+    let threshold = threshold_factor.unwrap_or(15.0);
+    let border = border_mm.unwrap_or(4);
+
+    let resultado = tauri::async_runtime::spawn_blocking(move || {
+        let mut cb = |p: pipeline::Progreso| {
+            let _ = handle.emit("progreso", p);
+        };
+        recortar::recortar_carpeta(&origen_p, &salida_p, threshold, border, &mut cb)
+    })
+    .await;
+
+    running.store(false, Ordering::SeqCst);
+
+    resultado.map_err(|e| format!("La tarea se interrumpió: {e}"))?
+}
+
+/* ---------- Recorte interactivo (una foto cada vez) ---------- */
+
+/// Codificador base64 estándar (sin dependencias extra).
+fn base64(datos: &[u8]) -> String {
+    const TABLA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut salida = String::with_capacity(datos.len().div_ceil(3) * 4);
+    for trozo in datos.chunks(3) {
+        let b0 = trozo[0] as u32;
+        let b1 = *trozo.get(1).unwrap_or(&0) as u32;
+        let b2 = *trozo.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        salida.push(TABLA[((n >> 18) & 63) as usize] as char);
+        salida.push(TABLA[((n >> 12) & 63) as usize] as char);
+        if trozo.len() > 1 {
+            salida.push(TABLA[((n >> 6) & 63) as usize] as char);
+        } else {
+            salida.push('=');
+        }
+        if trozo.len() > 2 {
+            salida.push(TABLA[(n & 63) as usize] as char);
+        } else {
+            salida.push('=');
+        }
+    }
+    salida
+}
+
+/// Vista previa PNG (máx. `max` px de lado) como data URL para la interfaz.
+fn miniatura_base64(img: &RgbaImage, max: u32) -> Result<String, String> {
+    let (w, h) = img.dimensions();
+    let escala = (max as f64 / w.max(h).max(1) as f64).min(1.0);
+    let pw = ((w as f64 * escala).round() as u32).max(1);
+    let ph = ((h as f64 * escala).round() as u32).max(1);
+    let mini = image::imageops::resize(img, pw, ph, image::imageops::FilterType::Triangle);
+    let mut buf = Vec::new();
+    image::DynamicImage::ImageRgba8(mini)
+        .write_to(&mut Cursor::new(&mut buf), ImageFormat::Png)
+        .map_err(|e| format!("No se pudo crear la vista previa: {e}"))?;
+    Ok(format!("data:image/png;base64,{}", base64(&buf)))
+}
+
+fn vista_actual(sesion: &SesionRecorte, archivo: &Path) -> VistaRecorte {
+    let rel = archivo.strip_prefix(&sesion.origen).unwrap_or(archivo);
+    VistaRecorte {
+        total: sesion.archivos.len(),
+        indice: sesion.indice,
+        archivo: rel.to_string_lossy().to_string(),
+        ruta: archivo.to_string_lossy().to_string(),
+        destino: recortar::ruta_destino(&sesion.origen, &sesion.salida, archivo)
+            .to_string_lossy()
+            .to_string(),
+        terminado: false,
+        guardadas: sesion.guardadas,
+        omitidas: sesion.omitidas,
+        original: String::new(),
+        opciones: sesion
+            .opciones
+            .iter()
+            .map(|o| OpcionVista {
+                id: o.id.clone(),
+                nombre: o.nombre.clone(),
+                descripcion: o.descripcion.clone(),
+                ancho: o.ancho,
+                alto: o.alto,
+                preview: o.preview.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// Genera las propuestas de la foto actual y las deja en la sesión.
+fn construir_vista(estado: &AppState, umbral: f32, borde: u32) -> Result<VistaRecorte, String> {
+    let mut guard = estado
+        .recorte
+        .lock()
+        .map_err(|_| "El estado de recorte está bloqueado.".to_string())?;
+    let sesion = guard
+        .as_mut()
+        .ok_or("No hay un recorrido de recorte activo.")?;
+
+    let dir_actual = sesion.tmp_dir.join(format!("{}", sesion.indice));
+    let _ = std::fs::remove_dir_all(&dir_actual);
+
+    if sesion.indice >= sesion.archivos.len() {
+        return Ok(VistaRecorte {
+            total: sesion.archivos.len(),
+            indice: sesion.indice,
+            archivo: String::new(),
+            ruta: String::new(),
+            destino: String::new(),
+            terminado: true,
+            guardadas: sesion.guardadas,
+            omitidas: sesion.omitidas,
+            original: String::new(),
+            opciones: Vec::new(),
+        });
+    }
+
+    let archivo = sesion.archivos[sesion.indice].clone();
+    let img = recortar::cargar_imagen(&archivo)?;
+    let propuestas = recortar::opciones(&img, umbral, borde);
+
+    std::fs::create_dir_all(&dir_actual)
+        .map_err(|e| format!("No se pudo crear {}: {e}", dir_actual.display()))?;
+
+    sesion.opciones.clear();
+    for (i, opcion) in propuestas.into_iter().enumerate() {
+        let ruta = dir_actual.join(format!("{i}-{}.png", opcion.id));
+        recortar::guardar_png(&opcion.imagen, &ruta)?;
+        let preview = miniatura_base64(&opcion.imagen, 720)?;
+        sesion.opciones.push(OpcionRecorte {
+            id: opcion.id.to_string(),
+            nombre: opcion.nombre.to_string(),
+            descripcion: opcion.descripcion.to_string(),
+            ruta,
+            ancho: opcion.imagen.width(),
+            alto: opcion.imagen.height(),
+            preview,
+        });
+    }
+
+    let mut vista = vista_actual(sesion, &archivo);
+    vista.original = miniatura_base64(&img, 720)?;
+    Ok(vista)
+}
+
+async fn ejecutar_vista(estado: AppState, umbral: f32, borde: u32) -> Result<VistaRecorte, String> {
+    tauri::async_runtime::spawn_blocking(move || construir_vista(&estado, umbral, borde))
+        .await
+        .map_err(|e| format!("La tarea se interrumpió: {e}"))?
+}
+
+/// Inicia el recorrido interactivo de recorte.
+#[tauri::command]
+async fn recortar_iniciar(
+    origen: String,
+    salida: String,
+    threshold_factor: Option<f32>,
+    border_mm: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<VistaRecorte, String> {
+    let origen_p = PathBuf::from(origen);
+    let salida_p = PathBuf::from(salida);
+    let archivos = recortar::listar_imagenes(&origen_p)?;
+    if archivos.is_empty() {
+        return Err("No hay ninguna imagen en la carpeta de origen.".into());
+    }
+    std::fs::create_dir_all(&salida_p)
+        .map_err(|e| format!("No se pudo crear {}: {e}", salida_p.display()))?;
+
+    let tmp_dir = std::env::temp_dir().join(format!("stickers-recorte-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir)
+        .map_err(|e| format!("No se pudo crear {}: {e}", tmp_dir.display()))?;
+
+    {
+        let mut guard = state
+            .recorte
+            .lock()
+            .map_err(|_| "El estado de recorte está bloqueado.".to_string())?;
+        *guard = Some(SesionRecorte {
+            origen: origen_p,
+            salida: salida_p,
+            archivos,
+            indice: 0,
+            tmp_dir,
+            guardadas: 0,
+            omitidas: 0,
+            opciones: Vec::new(),
+        });
+    }
+
+    ejecutar_vista(
+        state.inner().clone(),
+        threshold_factor.unwrap_or(15.0),
         border_mm.unwrap_or(4),
-        &mut cb,
     )
+    .await
+}
+
+/// Vuelve a calcular las opciones de la foto actual con los ajustes nuevos.
+#[tauri::command]
+async fn recortar_regenerar(
+    threshold_factor: Option<f32>,
+    border_mm: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<VistaRecorte, String> {
+    ejecutar_vista(
+        state.inner().clone(),
+        threshold_factor.unwrap_or(15.0),
+        border_mm.unwrap_or(4),
+    )
+    .await
+}
+
+/// Guarda la opción elegida para la foto actual y pasa a la siguiente.
+#[tauri::command]
+async fn recortar_elegir(
+    indice: usize,
+    opcion: String,
+    threshold_factor: Option<f32>,
+    border_mm: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<VistaRecorte, String> {
+    let estado = state.inner().clone();
+    let umbral = threshold_factor.unwrap_or(15.0);
+    let borde = border_mm.unwrap_or(4);
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<VistaRecorte, String> {
+        {
+            let mut guard = estado
+                .recorte
+                .lock()
+                .map_err(|_| "El estado de recorte está bloqueado.".to_string())?;
+            let sesion = guard
+                .as_mut()
+                .ok_or("No hay un recorrido de recorte activo.")?;
+            if sesion.indice != indice {
+                return Err("La foto actual cambió. Vuelve a abrir el recorrido.".into());
+            }
+            let elegida = sesion
+                .opciones
+                .iter()
+                .find(|o| o.id == opcion)
+                .cloned()
+                .ok_or("Esa opción ya no está disponible.")?;
+            let archivo = sesion
+                .archivos
+                .get(sesion.indice)
+                .cloned()
+                .ok_or("El recorrido ya terminó.")?;
+            let destino = recortar::ruta_destino(&sesion.origen, &sesion.salida, &archivo);
+            if let Some(dir) = destino.parent() {
+                std::fs::create_dir_all(dir)
+                    .map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
+            }
+            std::fs::copy(&elegida.ruta, &destino)
+                .map_err(|e| format!("No se pudo guardar {}: {e}", destino.display()))?;
+            let _ = std::fs::remove_dir_all(sesion.tmp_dir.join(format!("{}", sesion.indice)));
+            sesion.opciones.clear();
+            sesion.guardadas += 1;
+            sesion.indice += 1;
+        }
+        construir_vista(&estado, umbral, borde)
+    })
+    .await
+    .map_err(|e| format!("La tarea se interrumpió: {e}"))?
+}
+
+/// Omite la foto actual (se hará a mano) y pasa a la siguiente.
+#[tauri::command]
+async fn recortar_omitir(
+    indice: usize,
+    threshold_factor: Option<f32>,
+    border_mm: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<VistaRecorte, String> {
+    let estado = state.inner().clone();
+    let umbral = threshold_factor.unwrap_or(15.0);
+    let borde = border_mm.unwrap_or(4);
+
+    tauri::async_runtime::spawn_blocking(move || -> Result<VistaRecorte, String> {
+        {
+            let mut guard = estado
+                .recorte
+                .lock()
+                .map_err(|_| "El estado de recorte está bloqueado.".to_string())?;
+            let sesion = guard
+                .as_mut()
+                .ok_or("No hay un recorrido de recorte activo.")?;
+            if sesion.indice != indice {
+                return Err("La foto actual cambió. Vuelve a abrir el recorrido.".into());
+            }
+            let _ = std::fs::remove_dir_all(sesion.tmp_dir.join(format!("{}", sesion.indice)));
+            sesion.opciones.clear();
+            sesion.omitidas += 1;
+            sesion.indice += 1;
+        }
+        construir_vista(&estado, umbral, borde)
+    })
+    .await
+    .map_err(|e| format!("La tarea se interrumpió: {e}"))?
+}
+
+/// Cancela el recorrido y borra las propuestas temporales.
+#[tauri::command]
+async fn recortar_cancelar(state: State<'_, AppState>) -> Result<(), String> {
+    let estado = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = estado
+            .recorte
+            .lock()
+            .map_err(|_| "El estado de recorte está bloqueado.".to_string())?;
+        if let Some(sesion) = guard.take() {
+            let _ = std::fs::remove_dir_all(&sesion.tmp_dir);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("La tarea se interrumpió: {e}"))?
 }
 
 /// Busca la carpeta de trabajo típica (`~/Escritorio/stickers`, `~/Desktop/stickers`, cwd).
@@ -1188,6 +1556,11 @@ pub fn run() {
             carpetas_sugeridas,
             contar_imagenes,
             recortar_carpeta,
+            recortar_iniciar,
+            recortar_regenerar,
+            recortar_elegir,
+            recortar_omitir,
+            recortar_cancelar,
             info,
             generar,
             previsualizar,
