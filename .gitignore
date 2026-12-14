@@ -29,3 +29,10 @@ rocio.ipynb
 
 # ICC profiles (binary, large)
 *.icc
+# Imágenes de ejemplo / salidas locales (no forman parte del código)
+crudo/
+recortados/
+no_organizados/
+stickers_organizados/
+mis_hojas_a3/
+pines/

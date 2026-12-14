@@ -7,9 +7,10 @@ Guía para agentes que trabajen en este repositorio. El código de la app vive e
 
 App de escritorio **Rust + Tauri 2** que replica el flujo de `rocio.ipynb`:
 
-1. **Recortar** (nuevo): recibe stickers en crudo, detecta el fondo mediante un kernel
-   de Sobel (contraste), hace el fondo transparente y deja un borde blanco
-   configurable (por defecto 4 mm) alrededor del motivo detectado.
+1. **Recortar** (nuevo): recibe stickers en crudo, estima el color del fondo a
+   partir del borde de la foto, hace transparente el fondo conectado con el
+   borde y deja un borde blanco configurable (por defecto 4 mm) alrededor del
+   motivo detectado.
 2. Reescala las imágenes de `no_organizados/<cm>/` a ese tamaño en cm, a 300 dpi,
    les quita el fondo blanco y recorta los márgenes transparentes.
 3. Las empaqueta en hojas **A3 (3508 × 4961 px)** con heurística Bottom-Left (o
@@ -28,7 +29,7 @@ stickers_app/
 │   ├── pipeline.rs     # decodificar, alfa/ICC, organizar, render_sheet, previews
 │   ├── pack.rs         # parse_size, sticker_name, empaquetado por huecos
 │   ├── pines.rs        # recorte circular, borde de 6 mm y exportación
-│   ├── recortar.rs     # kernel Sobel, detección de fondo, borde blanco
+│   ├── recortar.rs     # color de fondo, flood fill, borde blanco
 │   ├── icc.rs          # sRGB -> CMYK con moxcms y el perfil ECI
 │   ├── jpeg_cmyk.rs    # codificador JPEG CMYK propio (ICC/XMP/DPI)
 │   └── bin/            # cli.rs, sheets.rs, plan.rs (CLIs del core)
@@ -79,13 +80,24 @@ cargo run -q -p stickers-core --bin sheets -- ../stickers_organizados /tmp/hojas
 - El escalado RGBA usa **alfa premultiplicado** para no contaminar los bordes.
 - La hoja se dibuja sobre lienzo blanco RGB y se **compone con alfa**; la
   transparencia deja ver el papel. Solo la hoja final pasa a CMYK.
-- **Recortar (nuevo)**: usa kernel Sobel 3×3 para detectar bordes por contraste.
-  - Umbral adaptativo (percentil 85 del mapa de gradientes × factor).
-  - Bbox del motivo = píxeles con gradiente > umbral.
-  - Se expande el bbox en N mm (default 4 mm = ~47 px a 300 dpi).
-  - Fuera del bbox expandido → alpha = 0 (transparente); dentro → intacto.
-  - Se recorta la imagen al bbox expandido y se guarda como PNG RGBA sRGB 300 dpi.
-  - Parámetros ajustables en UI: factor de umbral (5–50, default 1.0) y borde (0–10 mm, default 4).
+- **Recortar (nuevo)**: recorrido **foto a foto**. Para cada imagen se generan
+  varias propuestas (borde por contorno, marco rectangular, solo el sticker,
+  fondo global y, si el fondo es claro, blanco puro y fondo claro agresivo);
+  la UI las muestra todas y el usuario elige la mejor o pulsa «Quedó mal» para
+  omitirla y retocarla a mano. El orden es natural por ruta relativa y cada
+  recorte se guarda en su subcarpeta de origen (`<stem>_recortado.png`).
+  - Estima el color del fondo con la mediana del anillo exterior de la foto y
+    aplica un flood fill desde el borde (4 vecinos) para volver transparente
+    solo el fondo conectado; los blancos encerrados dentro del dibujo se
+    conservan.
+  - La tolerancia de color depende del slider (5–50 → 10–100 de distancia RGB):
+    más alto = más agresivo quitando fondo.
+  - Se eliminan las islas de motivo menores de 0,03 % del área (ruido/polvo).
+  - El borde blanco de N mm se pinta siguiendo el contorno del motivo con una
+    distancia chamfer 3-4 (sin bucles de morfología).
+  - Se recorta la imagen al área visible y se guarda como PNG RGBA sRGB 300 dpi.
+  - Parámetros ajustables en UI: tolerancia (5–50, default 15) y borde (0–10 mm,
+    default 4); «Aplicar ajustes» recalcula las propuestas de la foto actual.
 - **Icono de la app**: SVG fuente en `assets/icon.svg` (hoja A3 con stickers CMYK + marcas de corte + panel lateral con iconos de las 3 funciones: tijeras Recortar, hoja Hojas A3, círculo Pines). Se exporta a PNG/ICO en `src-tauri/icons/` con `convert` (ImageMagick).
 - Nombres de intermedios: `WxH_n.png` con los cm redondeados a un decimal. Al
   regenerar se borran solo esos intermedios (JPG/PNG viejos con ese patrón),

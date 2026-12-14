@@ -6,6 +6,8 @@
 /stickers_organizados
 /no_organizados/
 /pines/
+crudo/
+recortados/
 # Tauri
 src-tauri/gen
 *.ipynb

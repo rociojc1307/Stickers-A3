@@ -3,9 +3,10 @@
 App de escritorio en **Rust + Tauri** que replica el flujo del notebook
 `rocio.ipynb`:
 
-1. **Recortar** (nuevo): recibe stickers en crudo, detecta el fondo mediante un
-   kernel de Sobel (contraste), hace el fondo transparente y deja un borde
-   blanco configurable (por defecto 4 mm) alrededor del motivo detectado.
+1. **Recortar** (nuevo): recibe stickers en crudo, estima el fondo por color y
+   lo hace transparente. Para cada foto genera varias propuestas con borde
+   blanco configurable (por defecto 4 mm) y las muestra una a una para elegir
+   la mejor; «Quedó mal» omite la foto para retocarla a mano.
 2. Reescala las imágenes de `no_organizados/<cm>/…` a ese ancho/alto en cm,
    a 300 dpi, les quita el fondo blanco y recorta los márgenes transparentes.
    El resultado se guarda como **PNG con transparencia**.
@@ -33,9 +34,12 @@ Cada pestaña tiene su propio panel, barra de progreso y estado.
   (`no_organizados`, `stickers_organizados` y `mis_hojas_a3`); no se recuerdan
   las rutas de la sesión anterior. Los selectores «Elegir…» se abren en la
   carpeta que muestra cada campo.
-- **Recortar**: umbral de contraste ajustable (slider 5–50, factor ×1.0),
-  borde blanco en mm (slider 0–10, default 4 mm). Usa kernel Sobel 3×3,
-  umbral adaptativo (p85 del gradiente), bbox del motivo y máscara alpha.
+- **Recortar**: tolerancia de fondo ajustable (slider 5–50) y borde blanco en
+  mm (slider 0–10, default 4 mm). Recorre las fotos en orden natural y, para
+  cada una, muestra todas las propuestas (contorno, marco rectangular, solo el
+  sticker, fondo global y, con fondos claros, blanco puro y fondo claro
+  agresivo) para elegir una, omitirla con «Quedó mal» o recalcular con
+  «Aplicar ajustes».
 - **Sin imágenes no se genera nada**: al pulsar Generar se comprueba antes la
   carpeta de origen; si no hay imágenes muestra «No hay ninguna imagen» y no
   crea carpetas ni deja la barra de progreso animada.
