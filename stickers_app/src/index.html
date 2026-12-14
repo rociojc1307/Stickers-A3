@@ -46,7 +46,7 @@
         <div class="card">
           <div class="card-head">
             <h2>Recortar stickers en crudo</h2>
-            <p>Detección automática de fondo por contraste (kernel). Se deja un borde blanco de 4 mm alrededor del motivo.</p>
+            <p>Detecta el fondo por su color y lo hace transparente. Se deja un borde blanco de 4 mm alrededor del motivo.</p>
           </div>
 
           <div class="field">
@@ -73,7 +73,7 @@
 
           <div class="field">
             <div class="field-head">
-              <label>Umbral de contraste (kernel)</label>
+              <label>Tolerancia del fondo</label>
               <small>valores más altos = más agresivo quitando fondo</small>
             </div>
             <div class="slider-wrap">
@@ -113,6 +113,26 @@
             </div>
             <div class="progress"><div class="bar" id="recortar-barra"></div></div>
           </div>
+        </div>
+
+        <div class="card recorte-wizard" id="recorte-wizard" hidden>
+          <div class="recorte-cabecera">
+            <div class="recorte-titulo">
+              <h2>Foto <span id="recorte-contador">1 / 1</span></h2>
+              <p id="recorte-archivo">—</p>
+            </div>
+            <div class="recorte-botones">
+              <button class="ghost" id="recorte-regenerar" title="Vuelve a calcular las propuestas con la tolerancia y el borde actuales">Aplicar ajustes</button>
+              <button class="ghost peligro" id="recorte-omitir" title="La foto se salta y se retoca a mano después">Quedó mal (hacerlo a mano)</button>
+              <button class="ghost" id="recorte-cancelar">Cancelar</button>
+            </div>
+          </div>
+          <div class="progress"><div class="bar" id="recorte-barra-paso"></div></div>
+          <p class="recorte-ayuda">
+            Elige la propuesta que mejor recorte esta foto: se guarda en su carpeta y se pasa a la
+            siguiente. «Quedó mal» omite la foto para retocarla a mano sin detener el recorrido.
+          </p>
+          <div class="recorte-opciones" id="recorte-opciones"></div>
         </div>
       </section>
 

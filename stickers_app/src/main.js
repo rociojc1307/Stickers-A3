@@ -279,12 +279,146 @@ async function generar() {
 
 /* ---------- Recortar stickers en crudo ---------- */
 
+/** `true` mientras el recorrido foto a foto está abierto. */
+let recorteActivo = false;
+/** Última vista recibida del backend (foto actual y sus propuestas). */
+let vistaRecorte = null;
+/** Carpeta de salida del recorrido activo. */
+let salidaRecorte = "";
+
+function ajustesRecorte() {
+  return {
+    thresholdFactor: parseFloat($("kernel-threshold").value),
+    borderMm: parseInt($("white-border-mm").value, 10),
+  };
+}
+
+function actualizarBotonesRecorte() {
+  const btn = $("recortar-btn");
+  if (btn) btn.disabled = ocupado || recorteActivo;
+  ["recorte-regenerar", "recorte-omitir", "recorte-cancelar"].forEach((id) => {
+    const b = $(id);
+    if (b) b.disabled = !recorteActivo || ocupado;
+  });
+  document.querySelectorAll("#recorte-opciones .opcion-recorte").forEach((b) => {
+    b.disabled = ocupado;
+  });
+}
+
+function cerrarAsistenteRecorte() {
+  recorteActivo = false;
+  vistaRecorte = null;
+  const wizard = $("recorte-wizard");
+  if (wizard) wizard.hidden = true;
+  actualizarBotonesRecorte();
+}
+
+function pintarVistaRecorte(vista) {
+  vistaRecorte = vista;
+
+  if (!vista || vista.terminado) {
+    cerrarAsistenteRecorte();
+    const guardadas = vista?.guardadas ?? 0;
+    const omitidas = vista?.omitidas ?? 0;
+    pararReloj();
+    ponerBarraRecortar(1);
+    $("recortar-fase").textContent = "Terminado";
+    setStatusRecortar(
+      `Recorrido terminado: ${guardadas} recortadas y ${omitidas} omitidas.`,
+      "ok"
+    );
+    agregarLog(
+      `Recorte terminado en ${$("recortar-reloj").textContent}: ` +
+        `${guardadas} guardadas, ${omitidas} omitidas.`
+    );
+    if (salidaRecorte) {
+      const abrirBtn = $("abrir-recortados");
+      if (abrirBtn) {
+        abrirBtn.disabled = false;
+        abrirBtn.onclick = () => invoke("abrir_carpeta", { ruta: salidaRecorte });
+      }
+    }
+    return;
+  }
+
+  recorteActivo = true;
+  const wizard = $("recorte-wizard");
+  if (wizard) wizard.hidden = false;
+  $("recorte-contador").textContent = `${vista.indice + 1} / ${vista.total}`;
+  $("recorte-archivo").textContent = vista.archivo;
+  $("recorte-barra-paso").style.width =
+    (vista.total ? (vista.indice / vista.total) * 100 : 0).toFixed(1) + "%";
+  ponerBarraRecortar(vista.total ? vista.indice / vista.total : 0);
+  $("recortar-fase").textContent = "Elige una propuesta";
+
+  const contenedor = $("recorte-opciones");
+  contenedor.innerHTML = "";
+
+  // Referencia: la foto original tal como está en crudo.
+  if (vista.original) {
+    const original = document.createElement("figure");
+    original.className = "opcion-recorte referencia";
+
+    const img = document.createElement("img");
+    img.src = vista.original;
+    img.alt = "Foto original";
+
+    const titulo = document.createElement("h4");
+    titulo.textContent = "Original (referencia)";
+
+    const descripcion = document.createElement("p");
+    descripcion.textContent = "Así viene la foto en crudo; compara con las propuestas.";
+
+    original.append(img, titulo, descripcion);
+    contenedor.append(original);
+  }
+
+  if (!vista.opciones.length) {
+    const aviso = document.createElement("p");
+    aviso.className = "recorte-vacio";
+    aviso.textContent =
+      "No se pudo separar el fondo de esta foto. Prueba con otra tolerancia o usa «Quedó mal» para hacerla a mano.";
+    contenedor.append(aviso);
+    setStatusRecortar(`Foto ${vista.indice + 1} de ${vista.total}: sin propuestas automáticas.`, "error");
+    actualizarBotonesRecorte();
+    return;
+  }
+
+  for (const opcion of vista.opciones) {
+    const boton = document.createElement("button");
+    boton.type = "button";
+    boton.className = "opcion-recorte";
+    boton.dataset.id = opcion.id;
+
+    const img = document.createElement("img");
+    img.src = opcion.preview;
+    img.alt = opcion.nombre;
+
+    const titulo = document.createElement("h4");
+    titulo.textContent = opcion.nombre;
+
+    const descripcion = document.createElement("p");
+    descripcion.textContent = opcion.descripcion;
+
+    const medidas = document.createElement("small");
+    medidas.textContent = `${opcion.ancho} × ${opcion.alto} px`;
+
+    boton.append(img, titulo, descripcion, medidas);
+    boton.addEventListener("click", () => elegirRecorte(opcion.id, boton));
+    contenedor.append(boton);
+  }
+
+  setStatusRecortar(
+    `Foto ${vista.indice + 1} de ${vista.total}: elige la propuesta que mejor quede.`,
+    "busy"
+  );
+  actualizarBotonesRecorte();
+}
+
 async function recortar() {
-  if (ocupado) return;
+  if (ocupado || recorteActivo) return;
   const origen = $("recortar-origen").value.trim();
   const salida = $("recortar-salida").value.trim();
-  const threshold = parseFloat($("kernel-threshold").value);
-  const borderMm = parseInt($("white-border-mm").value, 10);
 
   if (!origen || !salida) {
     setStatusRecortar("Completa las dos carpetas antes de recortar.", "error");
@@ -292,46 +426,114 @@ async function recortar() {
   }
 
   setOcupado(true);
-  setStatusRecortar("Preparando…", "busy");
+  setStatusRecortar("Preparando la primera foto…", "busy");
   $("log").textContent = "";
   agregarLog(`Recortar - Origen:  ${origen}`);
   agregarLog(`Recortar - Salida:  ${salida}`);
-  agregarLog(`Recortar - Umbral:  ${threshold}`);
-  agregarLog(`Recortar - Borde:   ${borderMm} mm`);
+  agregarLog(`Recortar - Tolerancia: ${$("kernel-threshold").value}`);
+  agregarLog(`Recortar - Borde:   ${$("white-border-mm").value} mm`);
   ponerBarraRecortar(0);
   $("recortar-fase").textContent = "Preparando";
   iniciarRelojRecortar();
 
   try {
-    const reporte = await invoke("recortar_carpeta", {
+    const vista = await invoke("recortar_iniciar", {
       origen,
       salida,
-      threshold_factor: threshold,
-      border_mm: borderMm,
+      ...ajustesRecorte(),
     });
-    pararReloj();
-    ponerBarraRecortar(1);
-    $("recortar-fase").textContent = "Terminado";
-    setStatusRecortar(
-      `Listo: ${reporte.procesados} stickers recortados, ${reporte.omitidos} omitidos.`,
-      "ok"
-    );
-    agregarLog(`Recortados en ${$("recortar-reloj").textContent}.`);
-    const abrirBtn = $("abrir-recortados");
-    if (abrirBtn) {
-      abrirBtn.disabled = false;
-      abrirBtn.onclick = () => invoke("abrir_carpeta", { ruta: reporte.salida });
-    }
+    salidaRecorte = salida;
+    pintarVistaRecorte(vista);
   } catch (e) {
     pararReloj();
     ponerBarraRecortar(0);
-    const mensaje = textoError(e);
     $("recortar-fase").textContent = "Con error";
-    setStatusRecortar(mensaje, "error");
-    agregarLog("ERROR: " + mensaje);
+    setStatusRecortar(textoError(e), "error");
+    agregarLog("ERROR: " + textoError(e));
   } finally {
     setOcupado(false);
+    actualizarBotonesRecorte();
   }
+}
+
+async function elegirRecorte(opcion, boton) {
+  if (ocupado || !vistaRecorte) return;
+  const vista = vistaRecorte;
+  document.querySelectorAll("#recorte-opciones .opcion-recorte").forEach((b) => {
+    b.classList.toggle("elegida", b === boton);
+  });
+  setOcupado(true);
+  setStatusRecortar("Guardando la propuesta elegida…", "busy");
+
+  try {
+    const siguiente = await invoke("recortar_elegir", {
+      indice: vista.indice,
+      opcion,
+      ...ajustesRecorte(),
+    });
+    agregarLog(`Guardada foto ${vista.indice + 1}: ${opcion}`);
+    pintarVistaRecorte(siguiente);
+  } catch (e) {
+    setStatusRecortar(textoError(e), "error");
+    agregarLog("ERROR: " + textoError(e));
+  } finally {
+    setOcupado(false);
+    actualizarBotonesRecorte();
+  }
+}
+
+async function omitirRecorte() {
+  if (ocupado || !vistaRecorte) return;
+  const vista = vistaRecorte;
+  setOcupado(true);
+  setStatusRecortar("Omitiendo la foto para retocarla a mano…", "busy");
+
+  try {
+    const siguiente = await invoke("recortar_omitir", {
+      indice: vista.indice,
+      ...ajustesRecorte(),
+    });
+    agregarLog(`Omitida foto ${vista.indice + 1}: ${vista.archivo}`);
+    pintarVistaRecorte(siguiente);
+  } catch (e) {
+    setStatusRecortar(textoError(e), "error");
+    agregarLog("ERROR: " + textoError(e));
+  } finally {
+    setOcupado(false);
+    actualizarBotonesRecorte();
+  }
+}
+
+async function regenerarRecorte() {
+  if (ocupado || !recorteActivo) return;
+  setOcupado(true);
+  setStatusRecortar("Recalculando propuestas con los ajustes nuevos…", "busy");
+
+  try {
+    const vista = await invoke("recortar_regenerar", { ...ajustesRecorte() });
+    pintarVistaRecorte(vista);
+  } catch (e) {
+    setStatusRecortar(textoError(e), "error");
+    agregarLog("ERROR: " + textoError(e));
+  } finally {
+    setOcupado(false);
+    actualizarBotonesRecorte();
+  }
+}
+
+async function cancelarRecorte() {
+  if (ocupado) return;
+  try {
+    await invoke("recortar_cancelar");
+  } catch (e) {
+    agregarLog("Aviso: " + textoError(e));
+  }
+  cerrarAsistenteRecorte();
+  pararReloj();
+  ponerBarraRecortar(0);
+  $("recortar-fase").textContent = "Cancelado";
+  setStatusRecortar("Recorrido cancelado. Las fotos ya elegidas se conservan.", "");
+  actualizarBotonesRecorte();
 }
 
 /* ---------- Pines ---------- */
@@ -900,6 +1102,9 @@ async function init() {
   });
   $("generar").addEventListener("click", generar);
   $("recortar-btn").addEventListener("click", recortar);
+  $("recorte-regenerar").addEventListener("click", regenerarRecorte);
+  $("recorte-omitir").addEventListener("click", omitirRecorte);
+  $("recorte-cancelar").addEventListener("click", cancelarRecorte);
   $("abrir-empaquetada").addEventListener("click", abrirEmpaquetada);
   $("abrir").addEventListener("click", abrirSalida);
   $("crear-pines").addEventListener("click", crearPines);
