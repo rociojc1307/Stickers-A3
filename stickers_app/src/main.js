@@ -640,14 +640,16 @@ async function cargarListaPines(entrada, forzar = false) {
 
   const total = contarPines("hechos") + contarPines("pendientes");
   const conArchivos = pinesGrupos.filter((g) => (g[tabPines]?.length || 0) > 0);
+  const panel = $("pines-panel");
 
   if (!forzar && total === 0 && !entrada) {
-    $("pines-panel").hidden = true;
+    if (panel) panel.hidden = true;
     return;
   }
-  $("pines-panel").hidden = !(forzar || total > 0);
+  if (panel) panel.hidden = !(forzar || total > 0);
 
   if (conArchivos.length === 0) {
+    $("pines-grid").innerHTML = "";
     $("pines-vacio").hidden = false;
     $("pines-vacio").textContent =
       tabPines === "pendientes"
@@ -1117,7 +1119,9 @@ async function init() {
     boton.addEventListener("click", () => {
       if (tabPines === boton.dataset.tab) return;
       tabPines = boton.dataset.tab;
-      dibujarPines();
+      cargarListaPines().catch((e) =>
+        agregarLog("No se pudieron mostrar los pines: " + textoError(e))
+      );
     });
   });
   $("generar").addEventListener("click", generar);
