@@ -1,0 +1,31 @@
+# Rust
+target/
+Cargo.lock
+
+# Tauri
+stickers_app/target/
+stickers_app/src-tauri/target/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Tauri build output
+stickers_app/target/release/bundle/
+stickers_app/target/debug/bundle/
+
+# Notebook
+*.ipynb_checkpoints/
+rocio.ipynb
+
+# ICC profiles (binary, large)
+*.icc
