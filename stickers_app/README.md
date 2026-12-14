@@ -6,7 +6,8 @@ App de escritorio en **Rust + Tauri** que replica el flujo del notebook
 1. **Recortar** (nuevo): recibe stickers en crudo, estima el fondo por color y
    lo hace transparente. Para cada foto genera varias propuestas con borde
    blanco configurable (por defecto 4 mm) y las muestra una a una para elegir
-   la mejor; «Quedó mal» omite la foto para retocarla a mano.
+   la mejor; «Quedó mal» mueve la foto original a `para_hacer_a_mano/…` para
+   retocarla a mano.
 2. Reescala las imágenes de `no_organizados/<cm>/…` a ese ancho/alto en cm,
    a 300 dpi, les quita el fondo blanco y recorta los márgenes transparentes.
    El resultado se guarda como **PNG con transparencia**.
@@ -38,8 +39,8 @@ Cada pestaña tiene su propio panel, barra de progreso y estado.
   mm (slider 0–10, default 4 mm). Recorre las fotos en orden natural y, para
   cada una, muestra todas las propuestas (contorno, marco rectangular, solo el
   sticker, fondo global y, con fondos claros, blanco puro y fondo claro
-  agresivo) para elegir una, omitirla con «Quedó mal» o recalcular con
-  «Aplicar ajustes».
+  agresivo) para elegir una, moverla a `para_hacer_a_mano` con «Quedó mal» o
+  recalcular con «Aplicar ajustes».
 - **Sin imágenes no se genera nada**: al pulsar Generar se comprueba antes la
   carpeta de origen; si no hay imágenes muestra «No hay ninguna imagen» y no
   crea carpetas ni deja la barra de progreso animada.
@@ -60,11 +61,12 @@ Cada pestaña tiene su propio panel, barra de progreso y estado.
   y también permite editar; solo si no encuentra esa carpeta se abre en **modo
   solo vista previa**.
 - **Pines circulares**: recorta en círculo las fotos de las subcarpetas de
-  tamaño (`3.2`, `4.4`, `5.8` cm) y añade **6 mm de margen por lado** para el
-  doblez de la máquina. Guarda un **PNG** en sRGB (con el disco de papel blanco
-  y las esquinas transparentes) y un **JPEG CMYK** (ISO Coated v2) con fondo
-  negro y borde blanco, ambos a 300 dpi y con el mismo escalado Lanczos3. En la
-  interfaz aparecen dos pestañas: **Hechos** y **Pendientes**.
+  tamaño (`3.2`, `4.4`, `5.8` cm) y, por defecto, añade **6 mm de margen por
+  lado** para el doblez de la máquina; el borde se puede desmarcar para dejar
+  el pin del tamaño justo. Guarda un **PNG** en sRGB (con el disco de papel
+  blanco y las esquinas transparentes) y un **JPEG CMYK** (ISO Coated v2) con
+  fondo negro y borde blanco, ambos a 300 dpi y con el mismo escalado Lanczos3.
+  En la interfaz aparecen dos pestañas: **Hechos** y **Pendientes**.
   Las fotos que habría que ampliar se mueven a `pendientes/<tamaño>` para no
   perder nitidez.
 - Cada edición **reexporta esa hoja** en CMYK con el perfil y los metadatos.
@@ -187,10 +189,11 @@ vacías. Cada foto se recorta en el cuadrado central y se ajusta al círculo del
 tamaño de su carpeta:
 
 1. La foto ocupa el diámetro visible (3,2, 4,4 o 5,8 cm).
-2. Se añaden **6 mm de margen por cada lado** (12 mm en total) **por fuera**
-   del círculo, sin quitar espacio a la imagen. Es la medida estándar de las
-   máquinas de pines: papel de 44, 56 y 70 mm para aros de 32, 44 y 58 mm,
-   respectivamente.
+2. Por defecto se añaden **6 mm de margen por cada lado** (12 mm en total)
+   **por fuera** del círculo, sin quitar espacio a la imagen. Es la medida
+   estándar de las máquinas de pines: papel de 44, 56 y 70 mm para aros de 32,
+   44 y 58 mm, respectivamente. El borde se puede desmarcar en la interfaz para
+   dejar el pin del tamaño justo.
 3. Se generan **dos archivos por pin**:
    - **PNG** de 8 bits con ICC sRGB, **esquinas transparentes** y el disco de
      papel **blanco** de 6 mm alrededor de la foto. Así el borde blanco se ve
@@ -199,8 +202,9 @@ tamaño de su carpeta:
      Como el JPEG no admite transparencia, lleva **fondo negro**, el disco de
      papel **blanco** y la foto en el centro; así se distingue el borde al
      cortar.
-4. Ambos miden el diámetro + 1,2 cm: **4,4 × 4,4 cm** (520 × 520 px),
+4. Con borde, ambos miden el diámetro + 1,2 cm: **4,4 × 4,4 cm** (520 × 520 px),
    **5,6 × 5,6 cm** (661 × 661 px) o **7 × 7 cm** (827 × 827 px), a 300 dpi.
+   Sin borde miden el diámetro exacto: **3,2**, **4,4** o **5,8 cm**.
 5. Si la foto tendría que ampliarse para llegar al diámetro de su carpeta, no
    se toca: el original se mueve a `pendientes/<tamaño>`.
 

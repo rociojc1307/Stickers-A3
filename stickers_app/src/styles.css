@@ -191,6 +191,40 @@ code {
   gap: 8px;
 }
 
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 11px 12px;
+  background: #0c1015;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  cursor: pointer;
+  font-size: 12.5px;
+  color: #d7e0ec;
+}
+
+.check input[type="checkbox"] {
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  accent-color: #2fd6c3;
+  cursor: pointer;
+}
+
+.check span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.check small {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
 input[type="text"] {
   flex: 1;
   min-width: 0;

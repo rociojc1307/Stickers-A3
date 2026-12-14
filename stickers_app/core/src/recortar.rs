@@ -652,6 +652,54 @@ pub fn ruta_destino(origen: &Path, salida: &Path, archivo: &Path) -> PathBuf {
     salida.join(rel_dir).join(format!("{stem}_recortado.png"))
 }
 
+/// Mueve la foto original a una carpeta aparte (`<salida>/para_hacer_a_mano/…`)
+/// conservando su subcarpeta, para saber cuáles faltan retocar a mano.
+///
+/// Se usa cuando el usuario marca una foto como "quedó mal".
+pub fn mover_a_manual(origen: &Path, salida: &Path, archivo: &Path) -> Result<PathBuf, String> {
+    let rel = archivo
+        .strip_prefix(origen)
+        .unwrap_or_else(|_| archivo.as_ref());
+    let destino = salida.join("para_hacer_a_mano").join(rel);
+    if let Some(dir) = destino.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
+    }
+    // Evita pisar si ya existe un archivo con el mismo nombre.
+    let destino = if destino.exists() {
+        let stem = destino
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("imagen");
+        let ext = destino
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|e| format!(".{e}"))
+            .unwrap_or_default();
+        let base = destino.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let mut candidato = destino.clone();
+        for n in 2.. {
+            candidato = base.join(format!("{stem}_{n}{ext}"));
+            if !candidato.exists() {
+                break;
+            }
+        }
+        candidato
+    } else {
+        destino
+    };
+
+    if std::fs::rename(archivo, &destino).is_ok() {
+        return Ok(destino);
+    }
+    // En sistemas de archivos distintos `rename` falla: se copia y se borra.
+    std::fs::copy(archivo, &destino)
+        .map_err(|e| format!("No se pudo mover {}: {e}", archivo.display()))?;
+    std::fs::remove_file(archivo)
+        .map_err(|e| format!("No se pudo quitar {}: {e}", archivo.display()))?;
+    Ok(destino)
+}
+
 /// Recorre la carpeta de origen (recursivo) y guarda cada recorte con la
 /// estrategia recomendada, manteniendo las subcarpetas de entrada.
 ///
@@ -871,5 +919,32 @@ mod tests {
             "destino: {}",
             destino.display()
         );
+    }
+
+    #[test]
+    fn mover_a_manual_conserva_subcarpeta_y_original() {
+        let base = std::env::temp_dir().join(format!(
+            "stickers-manual-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let origen = base.join("crudo");
+        let salida = base.join("recortados");
+        let archivo = origen.join("3").join("foto.jpg");
+        std::fs::create_dir_all(archivo.parent().unwrap()).unwrap();
+        std::fs::write(&archivo, b"contenido").unwrap();
+
+        let destino = mover_a_manual(&origen, &salida, &archivo).expect("mover");
+        assert_eq!(
+            destino,
+            salida.join("para_hacer_a_mano").join("3").join("foto.jpg")
+        );
+        assert!(!archivo.exists(), "el original ya no está en crudo");
+        assert_eq!(std::fs::read(&destino).unwrap(), b"contenido");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

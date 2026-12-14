@@ -98,6 +98,15 @@ pub fn total_cm(diametro_cm: f64) -> f64 {
     ((diametro_cm + 2.0 * BORDE_CM) * 100.0).round() / 100.0
 }
 
+/// Tamaño total del papel según se quiera borde de doblez o no.
+pub fn total_cm_con(diametro_cm: f64, con_borde: bool) -> f64 {
+    if con_borde {
+        total_cm(diametro_cm)
+    } else {
+        (diametro_cm * 100.0).round() / 100.0
+    }
+}
+
 /// Devuelve un nombre que no choque con un archivo existente.
 fn ruta_libre(ruta: PathBuf) -> PathBuf {
     if !ruta.exists() {
@@ -368,6 +377,7 @@ fn procesar_una(
     salida: &Path,
     pendientes: &Path,
     orden: usize,
+    con_borde: bool,
     perfil: &SalidaCmyk,
 ) -> Result<Estado, String> {
     let (ancho, alto) = image::image_dimensions(ruta)
@@ -389,7 +399,11 @@ fn procesar_una(
     let img = load_rgb(ruta)?;
     let cuadrada = recorte_cuadrado(&img);
     let escalada = resize_rgb(&cuadrada, objetivo, objetivo);
-    let total = cm_to_px(diametro_cm + 2.0 * BORDE_CM).max(objetivo as i64) as u32;
+    let total = if con_borde {
+        cm_to_px(diametro_cm + 2.0 * BORDE_CM).max(objetivo as i64) as u32
+    } else {
+        objetivo
+    };
     let (destino_png, destino_jpg) = destinos_nuevos(salida, &nombre_salida(ruta, orden));
 
     // PNG con fondo transparente para pantalla y composición.
@@ -414,6 +428,7 @@ pub fn crear_pines(
     entrada: &Path,
     salida: &Path,
     pendientes: &Path,
+    con_borde: bool,
     cb: ProgresoCb,
 ) -> Result<ReportePines, String> {
     let carpeta_creada = !entrada.is_dir();
@@ -515,7 +530,7 @@ pub fn crear_pines(
         let mut por_tamano = ReporteTamano {
             carpeta: grupo.nombre.clone(),
             diametro_cm: grupo.diametro_cm,
-            total_cm: total_cm(grupo.diametro_cm),
+            total_cm: total_cm_con(grupo.diametro_cm, con_borde),
             procesados: 0,
             pendientes: 0,
             omitidos: 0,
@@ -540,6 +555,7 @@ pub fn crear_pines(
                 &grupo.salida,
                 &grupo.pendientes,
                 i + 1,
+                con_borde,
                 &perfil,
             ) {
                 Ok(Estado::Listo) => por_tamano.procesados += 1,
@@ -635,7 +651,7 @@ mod tests {
         pequeña.save(&ruta).unwrap();
 
         let mut cb = |_p: Progreso| {};
-        let reporte = crear_pines(&entrada, &salida, &pendientes, &mut cb).unwrap();
+        let reporte = crear_pines(&entrada, &salida, &pendientes, true, &mut cb).unwrap();
         assert_eq!(reporte.procesados, 0);
         assert_eq!(reporte.pendientes, 1);
         assert_eq!(reporte.tamanos.len(), 1);
@@ -658,7 +674,7 @@ mod tests {
         foto.save(entrada.join("5.8").join("foto.png")).unwrap();
 
         let mut cb = |_p: Progreso| {};
-        let reporte = crear_pines(&entrada, &salida, &pendientes, &mut cb).unwrap();
+        let reporte = crear_pines(&entrada, &salida, &pendientes, true, &mut cb).unwrap();
         assert_eq!(reporte.procesados, 1);
         assert_eq!(reporte.pendientes, 0);
 
@@ -736,6 +752,38 @@ mod tests {
     }
 
     #[test]
+    fn crea_un_pin_sin_borde_opcional() {
+        let dir = dir_prueba("sin-borde");
+        let entrada = dir.join("pines");
+        let salida = dir.join("pines_circulares");
+        let pendientes = dir.join("pendientes");
+        std::fs::create_dir_all(entrada.join("5.8")).unwrap();
+
+        let foto = RgbImage::from_pixel(1000, 1000, Rgb([40, 90, 200]));
+        foto.save(entrada.join("5.8").join("foto.png")).unwrap();
+
+        let mut cb = |_p: Progreso| {};
+        let reporte = crear_pines(&entrada, &salida, &pendientes, false, &mut cb).unwrap();
+        assert_eq!(reporte.procesados, 1);
+        assert_eq!(reporte.tamanos[0].total_cm, 5.8);
+
+        let archivo = salida.join("5.8").join("pin_001_foto.png");
+        let pin = image::ImageReader::open(&archivo)
+            .unwrap()
+            .decode()
+            .unwrap()
+            .to_rgba8();
+        let lado = cm_to_px(5.8) as u32;
+        assert_eq!((pin.width(), pin.height()), (lado, lado));
+        // Centro con la foto y esquinas transparentes, sin anillo blanco.
+        let centro = pin.get_pixel(lado / 2, lado / 2).0;
+        assert_eq!(&centro[..3], &[40, 90, 200]);
+        assert_eq!(pin.get_pixel(0, 0).0[3], 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn crea_la_estructura_de_tamanos_si_no_existe() {
         let dir = dir_prueba("crear");
         let entrada = dir.join("pines");
@@ -743,7 +791,7 @@ mod tests {
         let pendientes = dir.join("pendientes");
 
         let mut cb = |_p: Progreso| {};
-        let reporte = crear_pines(&entrada, &salida, &pendientes, &mut cb).unwrap();
+        let reporte = crear_pines(&entrada, &salida, &pendientes, true, &mut cb).unwrap();
         assert!(reporte.carpeta_creada);
         assert!(entrada.is_dir());
         assert_eq!(reporte.procesados, 0);
@@ -777,7 +825,7 @@ mod tests {
         suelta.save(entrada.join("suelta.png")).unwrap();
 
         let mut cb = |_p: Progreso| {};
-        let reporte = crear_pines(&entrada, &salida, &pendientes, &mut cb).unwrap();
+        let reporte = crear_pines(&entrada, &salida, &pendientes, true, &mut cb).unwrap();
         assert_eq!(reporte.procesados, 2);
         assert_eq!(reporte.sueltos, 1);
         assert_eq!(reporte.tamanos.len(), 2);

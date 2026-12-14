@@ -247,9 +247,9 @@
           <p class="hint">
             Organiza las fotos en subcarpetas por tamaño (<code>3.2</code>,
             <code>4.4</code>, <code>5.8</code>; se crean si no existen). Cada
-            pin se guarda dos veces: un PNG con el disco de papel blanco y las
-            esquinas transparentes para pantalla, y un JPEG CMYK (ISO Coated v2)
-            con fondo negro y borde blanco para imprimir. Los resultados van a
+            pin se guarda dos veces: un PNG con disco de papel y esquinas
+            transparentes para pantalla, y un JPEG CMYK (ISO Coated v2) para
+            imprimir. Los resultados van a
             <code>pines_circulares/&lt;tamaño&gt;</code>; las fotos que habría
             que ampliar se mueven a <code>pendientes/&lt;tamaño&gt;</code>.
           </p>
@@ -257,6 +257,13 @@
             <input id="pines" type="text" spellcheck="false" placeholder="~/Escritorio/stickers/pines" />
             <button class="ghost" data-pick="pines">Elegir…</button>
           </div>
+          <label class="check" for="pines-borde">
+            <input type="checkbox" id="pines-borde" checked />
+            <span>
+              Incluir borde de doblez (6 mm por lado)
+              <small>Desmarcalo para que el pin quede del tamaño justo, sin margen extra.</small>
+            </span>
+          </label>
           <button class="ghost pines-btn" id="crear-pines">Crear pines circulares</button>
         </section>
 

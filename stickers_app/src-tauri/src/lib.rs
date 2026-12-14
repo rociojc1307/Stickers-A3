@@ -676,7 +676,8 @@ async fn recortar_elegir(
     .map_err(|e| format!("La tarea se interrumpió: {e}"))?
 }
 
-/// Omite la foto actual (se hará a mano) y pasa a la siguiente.
+/// Omite la foto actual: la mueve a una carpeta aparte para retocarla a mano
+/// y pasa a la siguiente.
 #[tauri::command]
 async fn recortar_omitir(
     indice: usize,
@@ -700,6 +701,12 @@ async fn recortar_omitir(
             if sesion.indice != indice {
                 return Err("La foto actual cambió. Vuelve a abrir el recorrido.".into());
             }
+            let archivo = sesion
+                .archivos
+                .get(sesion.indice)
+                .cloned()
+                .ok_or("El recorrido ya terminó.")?;
+            recortar::mover_a_manual(&sesion.origen, &sesion.salida, &archivo)?;
             let _ = std::fs::remove_dir_all(sesion.tmp_dir.join(format!("{}", sesion.indice)));
             sesion.opciones.clear();
             sesion.omitidas += 1;
@@ -992,6 +999,7 @@ async fn abrir_empaquetada(
 #[tauri::command]
 async fn preparar_pines(
     entrada: String,
+    con_borde: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<pines::ReportePines, String> {
@@ -1002,6 +1010,7 @@ async fn preparar_pines(
 
     let handle = app.clone();
     let entrada = PathBuf::from(entrada);
+    let con_borde = con_borde.unwrap_or(true);
     let resultado = tauri::async_runtime::spawn_blocking(move || {
         let base = entrada
             .parent()
@@ -1012,7 +1021,7 @@ async fn preparar_pines(
         let mut cb = |p: pipeline::Progreso| {
             let _ = handle.emit("progreso", p);
         };
-        pines::crear_pines(&entrada, &salida, &pendientes, &mut cb)
+        pines::crear_pines(&entrada, &salida, &pendientes, con_borde, &mut cb)
     })
     .await;
 
@@ -1052,7 +1061,8 @@ fn listar_imagenes(dir: &Path) -> Vec<String> {
 /// al crearlos, para que la interfaz no tenga que adivinar las rutas. Los
 /// archivos antiguos guardados en la raíz se muestran como «Sin clasificar».
 #[tauri::command]
-fn listar_pines(entrada: String) -> Result<ListaPines, String> {
+fn listar_pines(entrada: String, con_borde: Option<bool>) -> Result<ListaPines, String> {
+    let con_borde = con_borde.unwrap_or(true);
     let entrada = PathBuf::from(entrada);
     let base = entrada
         .parent()
@@ -1086,7 +1096,7 @@ fn listar_pines(entrada: String) -> Result<ListaPines, String> {
         .map(|(carpeta, diametro_cm)| GrupoPines {
             hechos: listar_imagenes(&hechos_dir.join(&carpeta)),
             pendientes: listar_imagenes(&pendientes_dir.join(&carpeta)),
-            total_cm: pines::total_cm(diametro_cm),
+            total_cm: pines::total_cm_con(diametro_cm, con_borde),
             diametro_cm,
             carpeta,
         })
@@ -1388,7 +1398,7 @@ mod tests {
         std::fs::write(hechos.join("pin_viejo.png"), b"x").unwrap();
         std::fs::write(pendientes.join("3.2").join("pequena.jpg"), b"x").unwrap();
 
-        let lista = listar_pines(entrada.to_string_lossy().into_owned()).unwrap();
+        let lista = listar_pines(entrada.to_string_lossy().into_owned(), None).unwrap();
         assert_eq!(lista.hechos, 3);
         assert_eq!(lista.pendientes, 1);
         assert_eq!(lista.tamanos.len(), 3);

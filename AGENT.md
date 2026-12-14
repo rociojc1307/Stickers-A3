@@ -84,8 +84,9 @@ cargo run -q -p stickers-core --bin sheets -- ../stickers_organizados /tmp/hojas
   varias propuestas (borde por contorno, marco rectangular, solo el sticker,
   fondo global y, si el fondo es claro, blanco puro y fondo claro agresivo);
   la UI las muestra todas y el usuario elige la mejor o pulsa «Quedó mal» para
-  omitirla y retocarla a mano. El orden es natural por ruta relativa y cada
-  recorte se guarda en su subcarpeta de origen (`<stem>_recortado.png`).
+  mover la foto original a `para_hacer_a_mano/<subcarpeta>` y retocarla a mano.
+  El orden es natural por ruta relativa y cada recorte se guarda en su
+  subcarpeta de origen (`<stem>_recortado.png`).
   - Estima el color del fondo con la mediana del anillo exterior de la foto y
     aplica un flood fill desde el borde (4 vecinos) para volver transparente
     solo el fondo conectado; los blancos encerrados dentro del dibujo se

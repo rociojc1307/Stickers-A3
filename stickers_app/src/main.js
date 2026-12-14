@@ -486,14 +486,14 @@ async function omitirRecorte() {
   if (ocupado || !vistaRecorte) return;
   const vista = vistaRecorte;
   setOcupado(true);
-  setStatusRecortar("Omitiendo la foto para retocarla a mano…", "busy");
+  setStatusRecortar("Moviendo la foto a 'para_hacer_a_mano'…", "busy");
 
   try {
     const siguiente = await invoke("recortar_omitir", {
       indice: vista.indice,
       ...ajustesRecorte(),
     });
-    agregarLog(`Omitida foto ${vista.indice + 1}: ${vista.archivo}`);
+    agregarLog(`Omitida (movida a para_hacer_a_mano) foto ${vista.indice + 1}: ${vista.archivo}`);
     pintarVistaRecorte(siguiente);
   } catch (e) {
     setStatusRecortar(textoError(e), "error");
@@ -550,13 +550,15 @@ async function crearPines() {
   setOcupado(true, "Creando pines…");
   setStatus("Preparando los pines…", "busy");
   $("log").textContent = "";
+  const conBorde = $("pines-borde").checked;
   agregarLog(`Pines:       ${entrada}`);
+  agregarLog(`Borde:       ${conBorde ? "6 mm por lado" : "sin borde extra"}`);
   $("fase").textContent = "Creando pines";
   barraIndeterminada();
   iniciarReloj();
 
   try {
-    const r = await invoke("preparar_pines", { entrada });
+    const r = await invoke("preparar_pines", { entrada, conBorde });
     pararReloj();
     ponerBarra(1);
     $("fase").textContent = "Pines listos";
@@ -628,6 +630,14 @@ function contarPines(tipo) {
 }
 
 async function cargarListaPines(entrada, forzar = false) {
+  if (entrada) {
+    const lista = await invoke("listar_pines", {
+      entrada,
+      conBorde: $("pines-borde").checked,
+    });
+    pinesGrupos = lista.tamanos || [];
+  }
+
   const total = contarPines("hechos") + contarPines("pendientes");
   const conArchivos = pinesGrupos.filter((g) => (g[tabPines]?.length || 0) > 0);
 
@@ -659,7 +669,8 @@ async function dibujarPines() {
   for (const grupo of gruposConArchivos) {
     const cabecera = document.createElement("div");
     cabecera.className = "pines-grupo";
-    cabecera.innerHTML = `<span>${grupo.carpeta} cm</span><span>${grupo.hechos?.length || 0} · ${grupo.pendientes?.length || 0}</span>`;
+    const etiqueta = grupo.diametro_cm > 0 ? `${grupo.carpeta} cm` : grupo.carpeta;
+    cabecera.innerHTML = `<span>${etiqueta}</span><span>${grupo.hechos?.length || 0} · ${grupo.pendientes?.length || 0}</span>`;
     grid.appendChild(cabecera);
 
     const lista = grupo[tabPines] || [];
@@ -678,7 +689,7 @@ async function dibujarPines() {
         img.src = mini;
       } else {
         try {
-          const blob = await invoke("miniatura", { ruta, max: 120 });
+          const blob = await invoke("miniatura", { ruta, ancho: 120 });
           const url = URL.createObjectURL(new Blob([new Uint8Array(blob)], { type: "image/jpeg" }));
           img.src = url;
           miniaturasPines.set(ruta, url);
