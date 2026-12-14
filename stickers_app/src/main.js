@@ -894,7 +894,7 @@ function pintarHuecos(huecos) {
   const contenedor = $("huecos");
   contenedor.innerHTML = "";
   $("n-huecos").textContent = huecos.length;
-  for (const h of huecos) {
+  for (const [i, h] of huecos.entries()) {
     if (h.w < 60 || h.h < 60) continue;
     const chip = document.createElement("button");
     chip.className = "hueco-chip";
@@ -903,7 +903,9 @@ function pintarHuecos(huecos) {
     chip.dataset.w = h.w;
     chip.dataset.h = h.h;
     chip.innerHTML = `${h.w} × ${h.h} <span class="mas">+</span>`;
-    chip.addEventListener("click", () => elegirImagenParaHueco({ x: h.x, y: h.y, w: h.w, h: h.h }));
+    chip.addEventListener("click", () =>
+      elegirImagenParaHueco(i)
+    );
     contenedor.appendChild(chip);
   }
 }
@@ -912,7 +914,7 @@ function pintarColocadas(placements) {
   const contenedor = $("colocados");
   contenedor.innerHTML = "";
   $("n-colocadas").textContent = placements.length;
-  for (const c of placements) {
+  for (const [i, c] of placements.entries()) {
     const fila = document.createElement("div");
     fila.className = "colocado";
     const nombre = c.path.split(/[\\/]/).pop() || c.path;
@@ -923,7 +925,7 @@ function pintarColocadas(placements) {
     `;
     fila.querySelector(".quitar").addEventListener("click", (e) => {
       e.stopPropagation();
-      quitarImagen(indiceHojaActual(), c.path);
+      quitarImagen(indiceHojaActual(), i);
     });
     contenedor.appendChild(fila);
   }
@@ -933,25 +935,24 @@ function indiceHojaActual() {
   return hojaActiva;
 }
 
-async function elegirImagenParaHueco(hueco) {
+async function elegirImagenParaHueco(indiceHueco) {
   if (ocupado) return;
   try {
     const ruta = await invoke("elegir_imagen");
     if (!ruta) return;
-    await agregarImagenAHueco(hueco, ruta);
+    await agregarImagenAHueco(indiceHueco, ruta);
   } catch (e) {
     setStatus(textoError(e), "error");
   }
 }
 
-async function agregarImagenAHueco(hueco, ruta) {
+async function agregarImagenAHueco(indiceHueco, ruta) {
   setOcupado(true, "Agregando…");
   setStatus("Procesando imagen…", "busy");
   try {
     const reporte = await invoke("agregar_imagen", {
-      salida: ultimaSalida,
-      hoja: indiceHojaActual(),
-      hueco: { x: hueco.x, y: hueco.y, w: hueco.w, h: hueco.h },
+      indice: indiceHojaActual(),
+      indiceHueco,
       imagen: ruta,
     });
     aplicarReporte(reporte, ultimaSalida);
@@ -965,14 +966,13 @@ async function agregarImagenAHueco(hueco, ruta) {
   }
 }
 
-async function quitarImagen(indiceHoja, ruta) {
+async function quitarImagen(indiceHoja, indiceColocado) {
   if (ocupado) return;
   setOcupado(true, "Quitando…");
   try {
     const reporte = await invoke("quitar_imagen", {
-      salida: ultimaSalida,
-      hoja: indiceHoja,
-      imagen: ruta,
+      indice: indiceHoja,
+      indiceColocado,
     });
     aplicarReporte(reporte, ultimaSalida);
     await pintarGaleria();
@@ -992,8 +992,7 @@ async function reorganizarHoja() {
   setStatus("Recolocando imágenes…", "busy");
   try {
     const plan = await invoke("reorganizar_hoja", {
-      salida: ultimaSalida,
-      hoja: indiceHojaActual(),
+      indice: indiceHojaActual(),
       heuristica,
     });
     if (plan) {
