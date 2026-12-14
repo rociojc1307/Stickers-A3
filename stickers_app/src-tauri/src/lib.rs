@@ -873,15 +873,47 @@ fn previsualizar(
 }
 
 /// Pega una imagen nueva en un hueco libre de la hoja indicada.
+///
+/// Acepta tanto `indice`/`indiceHueco` (versión actual de la interfaz) como
+/// `hoja`/`hueco` con coordenadas (versión anterior), para que una ventana
+/// abierta con el frontend viejo siga funcionando.
 #[tauri::command]
 async fn agregar_imagen(
-    indice: usize,
-    indice_hueco: usize,
+    indice: Option<usize>,
+    hoja: Option<usize>,
+    indice_hueco: Option<usize>,
+    hueco: Option<Hole>,
     imagen: String,
     state: State<'_, AppState>,
 ) -> Result<HojaPlan, String> {
+    let indice = indice
+        .or(hoja)
+        .ok_or_else(|| "Falta el índice de la hoja.".to_string())?;
     let sesion = state.sesion.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let indice_hueco = match indice_hueco {
+            Some(i) => i,
+            None => {
+                let buscado = hueco
+                    .ok_or_else(|| "Falta el espacio libre donde pegar la imagen.".to_string())?;
+                let s = sesion
+                    .lock()
+                    .map_err(|_| "Estado interno bloqueado.".to_string())?;
+                let idx = indice
+                    .checked_sub(1)
+                    .ok_or_else(|| "Índice de hoja inválido.".to_string())?;
+                let plan = s
+                    .planes
+                    .get(idx)
+                    .ok_or_else(|| "Esa hoja no existe en esta sesión.".to_string())?;
+                plan.huecos
+                    .iter()
+                    .position(|h| {
+                        h.x == buscado.x && h.y == buscado.y && h.w == buscado.w && h.h == buscado.h
+                    })
+                    .ok_or_else(|| "Ese espacio ya no está libre.".to_string())?
+            }
+        };
         agregar_imagen_bloqueante(sesion, indice, indice_hueco, PathBuf::from(imagen))
     })
     .await
@@ -889,14 +921,44 @@ async fn agregar_imagen(
 }
 
 /// Quita una imagen de la hoja y libera su espacio.
+///
+/// Acepta `indice`/`indiceColocado` o, desde una interfaz anterior,
+/// `hoja`/`imagen` con la ruta de la imagen colocada.
 #[tauri::command]
 async fn quitar_imagen(
-    indice: usize,
-    indice_colocado: usize,
+    indice: Option<usize>,
+    hoja: Option<usize>,
+    indice_colocado: Option<usize>,
+    imagen: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<HojaPlan, String> {
+    let indice = indice
+        .or(hoja)
+        .ok_or_else(|| "Falta el índice de la hoja.".to_string())?;
     let sesion = state.sesion.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let indice_colocado = match indice_colocado {
+            Some(i) => i,
+            None => {
+                let ruta =
+                    imagen.ok_or_else(|| "Falta la imagen que se quiere quitar.".to_string())?;
+                let ruta = PathBuf::from(ruta);
+                let s = sesion
+                    .lock()
+                    .map_err(|_| "Estado interno bloqueado.".to_string())?;
+                let idx = indice
+                    .checked_sub(1)
+                    .ok_or_else(|| "Índice de hoja inválido.".to_string())?;
+                let plan = s
+                    .planes
+                    .get(idx)
+                    .ok_or_else(|| "Esa hoja no existe en esta sesión.".to_string())?;
+                plan.placements
+                    .iter()
+                    .position(|p| p.path == ruta)
+                    .ok_or_else(|| "Esa imagen ya no está en la hoja.".to_string())?
+            }
+        };
         quitar_imagen_bloqueante(sesion, indice, indice_colocado)
     })
     .await
@@ -909,10 +971,14 @@ async fn quitar_imagen(
 /// posiciones. Si alguna no cabe, se mantiene la distribución anterior.
 #[tauri::command]
 async fn reorganizar_hoja(
-    indice: usize,
+    indice: Option<usize>,
+    hoja: Option<usize>,
     heuristica: u8,
     state: State<'_, AppState>,
 ) -> Result<HojaPlan, String> {
+    let indice = indice
+        .or(hoja)
+        .ok_or_else(|| "Falta el índice de la hoja.".to_string())?;
     let heuristica = validar_heuristica(Some(heuristica))?;
     let sesion = state.sesion.clone();
     tauri::async_runtime::spawn_blocking(move || {

@@ -815,6 +815,15 @@ function aplicarReporte(reporte, salida) {
   if (abrirBtn) abrirBtn.disabled = false;
 }
 
+/** Actualiza una sola hoja tras agregar, quitar o reorganizar imágenes. */
+function aplicarPlanEditado(plan, indice = indiceHojaActual()) {
+  if (!plan || !indice) return;
+  planes[indice - 1] = plan;
+  const total = planes.reduce((n, hoja) => n + (hoja.placements?.length || 0), 0);
+  $("stat-hojas").textContent = planes.length;
+  $("stat-colocadas").textContent = total;
+}
+
 async function pintarGaleria() {
   $("vacio").hidden = planes.length > 0;
   if (planes.length === 0) return;
@@ -949,16 +958,17 @@ async function elegirImagenParaHueco(indiceHueco) {
 async function agregarImagenAHueco(indiceHueco, ruta) {
   setOcupado(true, "Agregando…");
   setStatus("Procesando imagen…", "busy");
+  const indice = indiceHojaActual();
   try {
-    const reporte = await invoke("agregar_imagen", {
-      indice: indiceHojaActual(),
+    const plan = await invoke("agregar_imagen", {
+      indice,
       indiceHueco,
       imagen: ruta,
     });
-    aplicarReporte(reporte, ultimaSalida);
+    aplicarPlanEditado(plan, indice);
     await pintarGaleria();
-    abrirModal(indiceHojaActual());
-    setStatus(`Imagen agregada a la hoja ${indiceHojaActual()}.`, "ok");
+    abrirModal(indice);
+    setStatus(`Imagen agregada a la hoja ${indice}.`, "ok");
   } catch (e) {
     setStatus(textoError(e), "error");
   } finally {
@@ -970,11 +980,11 @@ async function quitarImagen(indiceHoja, indiceColocado) {
   if (ocupado) return;
   setOcupado(true, "Quitando…");
   try {
-    const reporte = await invoke("quitar_imagen", {
+    const plan = await invoke("quitar_imagen", {
       indice: indiceHoja,
       indiceColocado,
     });
-    aplicarReporte(reporte, ultimaSalida);
+    aplicarPlanEditado(plan, indiceHoja);
     await pintarGaleria();
     abrirModal(indiceHoja);
     setStatus(`Imagen quitada de la hoja ${indiceHoja}.`, "ok");
@@ -996,7 +1006,7 @@ async function reorganizarHoja() {
       heuristica,
     });
     if (plan) {
-      planes[indiceHojaActual() - 1] = plan;
+      aplicarPlanEditado(plan);
       await pintarGaleria();
       abrirModal(indiceHojaActual());
       setStatus(`Hoja reorganizada con heurística ${textoHeuristica(heuristica)}.`, "ok");
